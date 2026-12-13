@@ -1,6 +1,7 @@
 """Advent of Code 2025 - day 7"""
 
 from common import get_input
+import numpy as np
 
 Params = list[str | tuple[int, int]]
 Instruction = tuple[str, Params]
@@ -69,139 +70,78 @@ def _eval(
             return result
 
 
-# Part 2 - Attempt 1
-# Problem: Method doesn't work. After 8 iterations, the number of known locations is
-# stabilized at 200, and 'X' has not been found at this point.
+# Part 2 - Attempt 2: The method works for finding e.g. 'SHOVEL', but the coordinates
+# for 'X' are not integers. It's probably hard to solve it numerically due to that
+# it's a large system of equations with large variation in the b-vector values.
 def main2() -> str | int | None:
     input_data = get_input(7, example_data=False)
-    original_instructions = _parse_input(input_data)
-    instructions = {}
-    for location, instruction in original_instructions.items():
-        _add_instruction(instructions, location, instruction)
-    _add_inverse_instructions(instructions, original_instructions)
-
-    known = {}
-    iter_count = 0
-    max_iter = 100
-    x_found = False
-    while not x_found:
-        iter_count += 1
-        _update_known(instructions, known)
-        x_found = "X" in known
-        x_found_str = "X is found!" if x_found else "X NOT found..."
-        print(f"Iteration {iter_count}: {len(known)} known locations, {x_found_str}")
-        if iter_count >= max_iter:
-            break
-    if x_found:
-        return known["X"]
+    instructions, variables = _parse_input2(input_data)
+    A_x, b_x = _get_matrices(instructions, variables, 0)
+    A_y, b_y = _get_matrices(instructions, variables, 1)
+    x_coords = np.linalg.pinv(A_x) @ b_x
+    y_coords = np.linalg.pinv(A_y) @ b_y
+    locations = {}
+    for i, (x, y) in enumerate(zip(x_coords, y_coords)):
+        locations[variables[i]] = (x, y)
+    coords = locations["X"]
+    print("NOTE: Incorrect solution for part 2 (read comment above main function)!")
+    return ",".join([str(int(round(coord))) for coord in coords])
 
 
-def _add_instruction(
-    instructions: dict[str, list[Instruction]],
-    location: str,
-    instruction: Instruction,
-) -> None:
-    if location in instructions:
-        instructions[location].append(instruction)
-    else:
-        instructions[location] = [instruction]
+def _parse_input2(input_data: list[str]) -> tuple[dict[str, Instruction], list[str]]:
+    variables = set()
+    locations = {}
+    for line in input_data:
+        parts = line.split()
+        loc = parts[0]
+        variables.add(loc)
+        if "at" in line:
+            coords = _to_tuple(parts[-1])
+            locations[loc] = ("at", [coords])
+        elif "from" in line:
+            coords = _to_tuple(parts[2])
+            ref_loc = parts[-1]
+            variables.add(ref_loc)
+            locations[loc] = ("from", [coords, ref_loc])
+        elif "between" in line:
+            loc1 = parts[3]
+            loc2 = parts[5]
+            variables.add(loc1)
+            variables.add(loc2)
+            locations[loc] = ("between", [loc1, loc2])
+        else:
+            raise ValueError(f"Invalid input line: {line}")
+    return locations, list(variables)
 
 
-def _add_inverse_instructions(
-    instructions: dict[str, list[Instruction]],
-    original_instructions: dict[str, Instruction],
-) -> None:
-    for location, (description_type, params) in original_instructions.items():
-        match description_type:
+def _get_matrices(
+    instructions: dict[str, Instruction], variables: list[str], dim: int
+) -> tuple[np.array, np.array]:
+    rows = len(instructions)
+    cols = len(variables)
+    A = np.zeros((rows, cols), dtype=int)
+    b = np.zeros(rows, dtype=int)
+    for instruction_num, (loc, (instruction_type, params)) in enumerate(
+        instructions.items()
+    ):
+        loc_idx = variables.index(loc)
+        match instruction_type:
+            case "at":
+                A[instruction_num, loc_idx] = 1
+                b[instruction_num] = params[0][dim]
             case "from":
                 coords = params[0]
-                ref_loc = params[1]
-                _add_instruction(
-                    instructions,
-                    ref_loc,
-                    ("from", [(-coords[0], -coords[1]), location]),
-                )
+                ref_idx = variables.index(params[1])
+                A[instruction_num, loc_idx] = 1
+                A[instruction_num, ref_idx] = -1
+                b[instruction_num] = coords[dim]
             case "between":
-                loc1 = params[0]
-                loc2 = params[1]
-                _add_instruction(instructions, loc1, ("2a-b", [location, loc2]))
-                _add_instruction(instructions, loc2, ("2a-b", [location, loc1]))
-
-
-def _update_known(
-    instructions_dict: dict[str, Instruction], known: dict[str, tuple[int, int]]
-) -> int:
-    new_instructions = []
-    for loc, instructions in instructions_dict.items():
-        if loc in known:
-            continue
-        for instruction in instructions:
-            description_type, params = instruction
-            match description_type:
-                case "at":
-                    result = params[0]
-                    known[loc] = result
-                case "from":
-                    diff, ref_loc_name = params
-                    if ref_loc_name in known:
-                        ref_loc = known[ref_loc_name]
-                        result = (ref_loc[0] + diff[0], ref_loc[1] + diff[1])
-                        known[loc] = result
-                case "between":
-                    loc1_name, loc2_name = params
-                    if loc1_name in known and loc2_name in known:
-                        loc1 = known[loc1_name]
-                        loc2 = known[loc2_name]
-                        result = (
-                            int((loc1[0] + loc2[0]) / 2),
-                            int((loc1[1] + loc2[1]) / 2),
-                        )
-                        known[loc] = result
-                    if loc1_name in known:
-                        loc1 = known[loc1_name]
-                        new_instructions.append([loc, ("from/2", [loc1, loc2_name])])
-                    if loc2_name in known:
-                        loc2 = known[loc2_name]
-                        new_instructions.append([loc, ("from/2", [loc2, loc1_name])])
-                case "2a-b":
-                    loc1_name, loc2_name = params
-                    if loc1_name in known and loc2_name in known:
-                        loc1 = known[loc1_name]
-                        loc2 = known[loc2_name]
-                        result = (2 * loc1[0] - loc2[0], 2 * loc1[1] - loc2[1])
-                        known[loc] = result
-                    if loc1_name is known:
-                        loc1 = known[loc1_name]
-                        diff = (2 * loc1[0], 2 * loc1[1])
-                        new_instructions.append([loc, ("from-", [diff, loc2_name])])
-                    if loc2_name is known:
-                        loc2 = known[loc2_name]
-                        diff = (-loc2[0], -loc2[1])
-                        new_instructions.append([loc, ("from*2", [diff, loc1_name])])
-                case "from/2":
-                    diff, ref_loc_name = params
-                    if ref_loc_name in known:
-                        ref_loc = known[ref_loc_name]
-                        result = (
-                            int((ref_loc[0] + diff[0]) / 2),
-                            int((ref_loc[1] + diff[1]) / 2),
-                        )
-                        known[loc] = result
-                case "from-":
-                    diff, ref_loc_name = params
-                    if ref_loc_name in known:
-                        ref_loc = known[ref_loc_name]
-                        result = (ref_loc[0] - diff[0], ref_loc[1] - diff[1])
-                        known[loc] = result
-                case "from*2":
-                    diff, ref_loc_name = params
-                    if ref_loc_name in known:
-                        ref_loc = known[ref_loc_name]
-                        result = (2 * ref_loc[0] + diff[0], 2 * ref_loc[1] + diff[1])
-                        known[loc] = result
-
-    for loc, new_instruction in new_instructions:
-        _add_instruction(instructions_dict, loc, new_instruction)
+                loc1_idx = variables.index(params[0])
+                loc2_idx = variables.index(params[1])
+                A[instruction_num, loc_idx] = 2
+                A[instruction_num, loc1_idx] = -1
+                A[instruction_num, loc2_idx] = -1
+    return A, b
 
 
 if __name__ == "__main__":
